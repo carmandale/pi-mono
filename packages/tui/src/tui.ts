@@ -2,11 +2,8 @@
  * Minimal TUI implementation with differential rendering
  */
 
-import * as fs from "node:fs";
-import * as os from "node:os";
-import * as path from "node:path";
 import type { Terminal } from "./terminal.js";
-import { visibleWidth } from "./utils.js";
+import { visibleWidth, wrapTextWithAnsi } from "./utils.js";
 
 /**
  * Component interface - all components must implement this
@@ -125,8 +122,8 @@ export class TUI extends Container {
 		const width = this.terminal.columns;
 		const height = this.terminal.rows;
 
-		// Render all components to get new lines
-		const newLines = this.render(width);
+		// Render all components to get new lines and normalize them to viewport width
+		const newLines = this.normalizeLines(this.render(width), width);
 
 		// Width changed - need full re-render
 		const widthChanged = this.previousWidth !== 0 && this.previousWidth !== width;
@@ -222,22 +219,6 @@ export class TUI extends Container {
 		for (let i = firstChanged; i < newLines.length; i++) {
 			if (i > firstChanged) buffer += "\r\n";
 			buffer += "\x1b[2K"; // Clear current line
-			if (visibleWidth(newLines[i]) > width) {
-				// Log all lines to crash file for debugging
-				const crashLogPath = path.join(os.homedir(), ".pi", "agent", "pi-crash.log");
-				const crashData = [
-					`Crash at ${new Date().toISOString()}`,
-					`Terminal width: ${width}`,
-					`Line ${i} visible width: ${visibleWidth(newLines[i])}`,
-					"",
-					"=== All rendered lines ===",
-					...newLines.map((line, idx) => `[${idx}] (w=${visibleWidth(line)}) ${line}`),
-					"",
-				].join("\n");
-				fs.mkdirSync(path.dirname(crashLogPath), { recursive: true });
-				fs.writeFileSync(crashLogPath, crashData);
-				throw new Error(`Rendered line ${i} exceeds terminal width. Debug log written to ${crashLogPath}`);
-			}
 			buffer += newLines[i];
 		}
 
@@ -261,5 +242,24 @@ export class TUI extends Container {
 
 		this.previousLines = newLines;
 		this.previousWidth = width;
+	}
+
+	private normalizeLines(lines: string[], width: number): string[] {
+		if (width <= 0) {
+			return [...lines];
+		}
+
+		const normalized: string[] = [];
+
+		for (const line of lines) {
+			if (visibleWidth(line) <= width) {
+				normalized.push(line);
+				continue;
+			}
+
+			normalized.push(...wrapTextWithAnsi(line, width));
+		}
+
+		return normalized;
 	}
 }
