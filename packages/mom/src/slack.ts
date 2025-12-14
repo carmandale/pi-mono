@@ -269,7 +269,33 @@ export class SlackBot {
 		return queue;
 	}
 
+	private safeAck(ack: () => Promise<void>): void {
+		ack().catch((err) => {
+			log.logWarning(
+				"Failed to ack message (connection may have dropped)",
+				err instanceof Error ? err.message : String(err),
+			);
+		});
+	}
+
 	private setupEventHandlers(): void {
+		// Handle socket errors and disconnects gracefully
+		this.socketClient.on("error", (err) => {
+			log.logWarning("Socket error", err instanceof Error ? err.message : String(err));
+		});
+
+		this.socketClient.on("close", () => {
+			log.logInfo("Socket closed, will auto-reconnect...");
+		});
+
+		this.socketClient.on("reconnecting", () => {
+			log.logInfo("Socket reconnecting...");
+		});
+
+		this.socketClient.on("connected", () => {
+			log.logInfo("Socket connected");
+		});
+
 		// Channel @mentions
 		this.socketClient.on("app_mention", ({ event, ack }) => {
 			const e = event as {
@@ -282,7 +308,7 @@ export class SlackBot {
 
 			// Skip DMs (handled by message event)
 			if (e.channel.startsWith("D")) {
-				ack();
+				this.safeAck(ack);
 				return;
 			}
 
@@ -304,7 +330,7 @@ export class SlackBot {
 				log.logInfo(
 					`[${e.channel}] Logged old message (pre-startup), not triggering: ${slackEvent.text.substring(0, 30)}`,
 				);
-				ack();
+				this.safeAck(ack);
 				return;
 			}
 
@@ -315,7 +341,7 @@ export class SlackBot {
 				} else {
 					this.postMessage(e.channel, "_Nothing running_");
 				}
-				ack();
+				this.safeAck(ack);
 				return;
 			}
 
@@ -326,7 +352,7 @@ export class SlackBot {
 				this.getQueue(e.channel).enqueue(() => this.handler.handleEvent(slackEvent, this));
 			}
 
-			ack();
+			this.safeAck(ack);
 		});
 
 		// All messages (for logging) + DMs (for triggering)
@@ -344,15 +370,15 @@ export class SlackBot {
 
 			// Skip bot messages, edits, etc.
 			if (e.bot_id || !e.user || e.user === this.botUserId) {
-				ack();
+				this.safeAck(ack);
 				return;
 			}
 			if (e.subtype !== undefined && e.subtype !== "file_share") {
-				ack();
+				this.safeAck(ack);
 				return;
 			}
 			if (!e.text && (!e.files || e.files.length === 0)) {
-				ack();
+				this.safeAck(ack);
 				return;
 			}
 
@@ -361,7 +387,7 @@ export class SlackBot {
 
 			// Skip channel @mentions - already handled by app_mention event
 			if (!isDM && isBotMention) {
-				ack();
+				this.safeAck(ack);
 				return;
 			}
 
@@ -381,7 +407,7 @@ export class SlackBot {
 			// Only trigger processing for messages AFTER startup (not replayed old messages)
 			if (this.startupTs && e.ts < this.startupTs) {
 				log.logInfo(`[${e.channel}] Skipping old message (pre-startup): ${slackEvent.text.substring(0, 30)}`);
-				ack();
+				this.safeAck(ack);
 				return;
 			}
 
@@ -394,7 +420,7 @@ export class SlackBot {
 					} else {
 						this.postMessage(e.channel, "_Nothing running_");
 					}
-					ack();
+					this.safeAck(ack);
 					return;
 				}
 
@@ -405,7 +431,7 @@ export class SlackBot {
 				}
 			}
 
-			ack();
+			this.safeAck(ack);
 		});
 	}
 
